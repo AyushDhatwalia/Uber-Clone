@@ -30,6 +30,9 @@ public class User {
 
     private String socketId;
 
+    @Column(nullable = false, columnDefinition = "integer default 0")
+    private int tokenVersion = 0;
+
     @PrePersist
     void assignId() {
         if (id == null || id.isBlank()) {
@@ -75,5 +78,13 @@ public class User {
 
     public void setSocketId(String socketId) {
         this.socketId = socketId;
+    }
+
+    public int getTokenVersion() {
+        return tokenVersion;
+    }
+
+    public void setTokenVersion(int tokenVersion) {
+        this.tokenVersion = tokenVersion;
     }
 }

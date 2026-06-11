@@ -4,15 +4,17 @@ import com.uberclone.backend.dto.CaptainRegisterRequest;
 import com.uberclone.backend.exception.UnauthorizedException;
 import com.uberclone.backend.model.Captain;
 import com.uberclone.backend.repository.CaptainRepository;
-import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+import java.util.Optional;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class CaptainService {
     private final CaptainRepository captainRepository;
-    private final BCryptPasswordEncoder passwordEncoder;
+    private final PasswordEncoder passwordEncoder;
 
-    public CaptainService(CaptainRepository captainRepository, BCryptPasswordEncoder passwordEncoder) {
+    public CaptainService(CaptainRepository captainRepository, PasswordEncoder passwordEncoder) {
         this.captainRepository = captainRepository;
         this.passwordEncoder = passwordEncoder;
     }
@@ -36,5 +38,21 @@ public class CaptainService {
             throw new UnauthorizedException("Invalid email or password");
         }
         return captain;
+    }
+
+    public Optional<Captain> findById(String id) {
+        return captainRepository.findById(id);
+    }
+
+    /**
+     * Increments {@code tokenVersion} so that all previously issued refresh tokens
+     * for this captain become invalid immediately — no blocklist table required.
+     */
+    @Transactional
+    public Captain incrementTokenVersion(String captainId) {
+        Captain captain = captainRepository.findById(captainId)
+                .orElseThrow(() -> new UnauthorizedException("Captain not found"));
+        captain.setTokenVersion(captain.getTokenVersion() + 1);
+        return captainRepository.save(captain);
     }
 }

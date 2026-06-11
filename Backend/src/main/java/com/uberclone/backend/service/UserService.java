@@ -1,17 +1,20 @@
 package com.uberclone.backend.service;
 
 import com.uberclone.backend.dto.UserRegisterRequest;
+import com.uberclone.backend.exception.UnauthorizedException;
 import com.uberclone.backend.model.User;
 import com.uberclone.backend.repository.UserRepository;
-import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+import java.util.Optional;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class UserService {
     private final UserRepository userRepository;
-    private final BCryptPasswordEncoder passwordEncoder;
+    private final PasswordEncoder passwordEncoder;
 
-    public UserService(UserRepository userRepository, BCryptPasswordEncoder passwordEncoder) {
+    public UserService(UserRepository userRepository, PasswordEncoder passwordEncoder) {
         this.userRepository = userRepository;
         this.passwordEncoder = passwordEncoder;
     }
@@ -29,10 +32,26 @@ public class UserService {
 
     public User authenticate(String email, String password) {
         User user = userRepository.findByEmail(email)
-                .orElseThrow(() -> new com.uberclone.backend.exception.UnauthorizedException("Invalid email or password"));
+                .orElseThrow(() -> new UnauthorizedException("Invalid email or password"));
         if (!passwordEncoder.matches(password, user.getPassword())) {
-            throw new com.uberclone.backend.exception.UnauthorizedException("Invalid email or password");
+            throw new UnauthorizedException("Invalid email or password");
         }
         return user;
+    }
+
+    public Optional<User> findById(String id) {
+        return userRepository.findById(id);
+    }
+
+    /**
+     * Increments {@code tokenVersion} so that all previously issued refresh tokens
+     * for this user become invalid immediately — no blocklist table required.
+     */
+    @Transactional
+    public User incrementTokenVersion(String userId) {
+        User user = userRepository.findById(userId)
+                .orElseThrow(() -> new UnauthorizedException("User not found"));
+        user.setTokenVersion(user.getTokenVersion() + 1);
+        return userRepository.save(user);
     }
 }

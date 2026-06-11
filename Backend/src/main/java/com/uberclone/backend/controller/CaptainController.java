@@ -1,19 +1,20 @@
 package com.uberclone.backend.controller;
 
-import com.uberclone.backend.dto.AuthResponse;
+import com.uberclone.backend.dto.CaptainAuthResponse;
 import com.uberclone.backend.dto.CaptainRegisterRequest;
 import com.uberclone.backend.dto.LoginRequest;
-import com.uberclone.backend.model.BlacklistToken;
+import com.uberclone.backend.dto.RefreshTokenClaims;
+import com.uberclone.backend.exception.UnauthorizedException;
 import com.uberclone.backend.model.Captain;
-import com.uberclone.backend.repository.BlacklistTokenRepository;
+import com.uberclone.backend.security.AppRole;
 import com.uberclone.backend.service.AuthService;
 import com.uberclone.backend.service.CaptainService;
 import com.uberclone.backend.service.JwtService;
 import jakarta.servlet.http.Cookie;
-import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
+import org.springframework.web.bind.annotation.CookieValue;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -26,53 +27,86 @@ import java.util.Map;
 @RestController
 @RequestMapping("/captains")
 public class CaptainController {
+
     private final CaptainService captainService;
     private final JwtService jwtService;
     private final AuthService authService;
-    private final BlacklistTokenRepository blacklistTokenRepository;
 
     public CaptainController(CaptainService captainService,
                              JwtService jwtService,
-                             AuthService authService,
-                             BlacklistTokenRepository blacklistTokenRepository) {
+                             AuthService authService) {
         this.captainService = captainService;
         this.jwtService = jwtService;
         this.authService = authService;
-        this.blacklistTokenRepository = blacklistTokenRepository;
     }
 
     @PostMapping("/register")
     @ResponseStatus(HttpStatus.CREATED)
-    AuthResponse<Captain> register(@Valid @RequestBody CaptainRegisterRequest request) {
+    CaptainAuthResponse register(@Valid @RequestBody CaptainRegisterRequest request,
+                                 HttpServletResponse response) {
         Captain captain = captainService.register(request);
-        return AuthResponse.captain(jwtService.generateToken(captain.getId()), captain);
+        String accessToken  = jwtService.generateAccessToken(captain.getId(), AppRole.ROLE_CAPTAIN);
+        String refreshToken = jwtService.generateRefreshToken(captain.getId(), captain.getTokenVersion());
+        response.addCookie(refreshCookie(refreshToken));
+        return new CaptainAuthResponse(accessToken, captain);
     }
 
     @PostMapping("/login")
-    AuthResponse<Captain> login(@Valid @RequestBody LoginRequest request, HttpServletResponse response) {
+    CaptainAuthResponse login(@Valid @RequestBody LoginRequest request,
+                              HttpServletResponse response) {
         Captain captain = captainService.authenticate(request.getEmail(), request.getPassword());
-        String token = jwtService.generateToken(captain.getId());
-        response.addCookie(authCookie(token));
-        return AuthResponse.captain(token, captain);
+        String accessToken  = jwtService.generateAccessToken(captain.getId(), AppRole.ROLE_CAPTAIN);
+        String refreshToken = jwtService.generateRefreshToken(captain.getId(), captain.getTokenVersion());
+        response.addCookie(refreshCookie(refreshToken));
+        return new CaptainAuthResponse(accessToken, captain);
     }
 
+    // Protected by SecurityConfig — hasRole("CAPTAIN") enforced before reaching here.
     @GetMapping("/profile")
-    Map<String, Captain> profile(HttpServletRequest request) {
-        return Map.of("captain", authService.requireCaptain(request));
+    Map<String, Captain> profile() {
+        return Map.of("captain", authService.getCurrentCaptain());
     }
 
-    @GetMapping("/logout")
-    Map<String, String> logout(HttpServletRequest request, HttpServletResponse response) {
-        String token = authService.requireToken(request);
-        blacklistTokenRepository.save(new BlacklistToken(token));
-        Cookie cookie = authCookie("");
-        cookie.setMaxAge(0);
-        response.addCookie(cookie);
+    @PostMapping("/logout")
+    Map<String, String> logout(HttpServletResponse response) {
+        // Best-effort: increment tokenVersion to invalidate all refresh tokens.
+        try {
+            String captainId = authService.getCurrentSubjectId();
+            if (captainId != null) {
+                captainService.incrementTokenVersion(captainId);
+            }
+        } catch (Exception ignored) {
+            // Clear the cookie regardless
+        }
+        Cookie expired = refreshCookie("");
+        expired.setMaxAge(0);
+        response.addCookie(expired);
         return Map.of("message", "Logout successfully");
     }
 
-    private Cookie authCookie(String token) {
-        Cookie cookie = new Cookie("token", token);
+    @PostMapping("/refresh")
+    CaptainAuthResponse refresh(
+            @CookieValue(name = "refresh_token", required = false) String refreshToken,
+            HttpServletResponse response) {
+        if (refreshToken == null || refreshToken.isBlank()) {
+            throw new UnauthorizedException("Refresh token missing");
+        }
+        RefreshTokenClaims claims = jwtService.parseRefreshToken(refreshToken);
+        Captain captain = captainService.findById(claims.subjectId())
+                .orElseThrow(() -> new UnauthorizedException("Captain not found"));
+
+        if (claims.tokenVersion() != captain.getTokenVersion()) {
+            throw new UnauthorizedException("Refresh token has been invalidated");
+        }
+
+        String newAccessToken  = jwtService.generateAccessToken(captain.getId(), AppRole.ROLE_CAPTAIN);
+        String newRefreshToken = jwtService.generateRefreshToken(captain.getId(), captain.getTokenVersion());
+        response.addCookie(refreshCookie(newRefreshToken));
+        return new CaptainAuthResponse(newAccessToken, captain);
+    }
+
+    private Cookie refreshCookie(String token) {
+        Cookie cookie = new Cookie("refresh_token", token);
         cookie.setHttpOnly(true);
         cookie.setPath("/");
         return cookie;

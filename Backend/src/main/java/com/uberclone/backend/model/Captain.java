@@ -32,6 +32,10 @@ public class Captain {
     private String socketId;
     private String status = "inactive";
 
+    @Column(nullable = false, columnDefinition = "integer default 0")
+    private int tokenVersion = 0;
+
+
     @Embedded
     private Vehicle vehicle;
 
@@ -103,6 +107,14 @@ public class Captain {
 
     public void setStatus(String status) {
         this.status = status;
+    }
+
+    public int getTokenVersion() {
+        return tokenVersion;
+    }
+
+    public void setTokenVersion(int tokenVersion) {
+        this.tokenVersion = tokenVersion;
     }
 
     public Vehicle getVehicle() {
