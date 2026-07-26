@@ -1,5 +1,6 @@
 package com.uberclone.backend.exception;
 
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.validation.FieldError;
@@ -36,6 +37,18 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(ConstraintViolationException.class)
     ResponseEntity<Map<String, String>> constraintViolation(ConstraintViolationException exception) {
         return ResponseEntity.badRequest().body(Map.of("message", exception.getMessage()));
+    }
+
+    @ExceptionHandler(RateLimitException.class)
+    ResponseEntity<Map<String, String>> rateLimited(RateLimitException exception) {
+        HttpHeaders headers = new HttpHeaders();
+        headers.set("Retry-After", String.valueOf(exception.getRetryAfterSeconds()));
+        return ResponseEntity
+                .status(HttpStatus.TOO_MANY_REQUESTS)
+                .headers(headers)
+                .body(Map.of(
+                        "message", exception.getMessage(),
+                        "retryAfterSeconds", String.valueOf(exception.getRetryAfterSeconds())));
     }
 
     @ExceptionHandler(RuntimeException.class)

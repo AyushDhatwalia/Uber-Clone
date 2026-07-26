@@ -30,7 +30,13 @@ public class MapService {
             throw new RuntimeException("Unable to fetch coordinates");
         }
         Map<String, Object> location = response.getFirst();
-        return new Location(Double.parseDouble((String) location.get("lat")), Double.parseDouble((String) location.get("lon")));
+        String lat = (String) location.get("lat");
+        String lon = (String) location.get("lon");
+
+        return new Location(
+                Double.parseDouble(lat),
+                Double.parseDouble(lon)
+        );
     }
 
     public Map<String, Object> getDistanceTime(String origin, String destination) {

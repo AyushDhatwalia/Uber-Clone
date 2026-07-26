@@ -2,11 +2,13 @@ package com.uberclone.backend.controller;
 
 import com.uberclone.backend.application.service.CaptainLocationService;
 import com.uberclone.backend.dto.CreateRideRequest;
+import com.uberclone.backend.dto.RateRequest;
+import com.uberclone.backend.dto.RideDto;
 import com.uberclone.backend.dto.RideIdRequest;
 import com.uberclone.backend.model.Captain;
 import com.uberclone.backend.model.Location;
-import com.uberclone.backend.model.Ride;
 import com.uberclone.backend.model.User;
+import com.uberclone.backend.ratelimit.TokenBucketRateLimiter;
 import com.uberclone.backend.service.AuthService;
 import com.uberclone.backend.service.MapService;
 import com.uberclone.backend.service.RideService;
@@ -26,53 +28,51 @@ import org.springframework.web.bind.annotation.RestController;
 import java.util.List;
 import java.util.Map;
 
-/**
- * Ride endpoints. Route-level authorization (ROLE_USER vs ROLE_CAPTAIN) is
- * enforced by {@link com.uberclone.backend.config.SecurityConfig}. AuthService
- * is used only to hydrate the full domain object from the security context.
- */
 @Validated
 @RestController
 @RequestMapping("/rides")
 public class RideController {
-
     private final RideService rideService;
     private final MapService mapService;
     private final AuthService authService;
     private final SocketIoService socketIoService;
     private final CaptainLocationService captainLocationService;
+    private final TokenBucketRateLimiter rateLimiter;
 
     public RideController(RideService rideService,
                           MapService mapService,
                           AuthService authService,
                           SocketIoService socketIoService,
-                          CaptainLocationService captainLocationService) {
+                          CaptainLocationService captainLocationService,
+                          TokenBucketRateLimiter rateLimiter) {
         this.rideService = rideService;
         this.mapService = mapService;
         this.authService = authService;
         this.socketIoService = socketIoService;
         this.captainLocationService = captainLocationService;
+        this.rateLimiter = rateLimiter;
     }
 
     @PostMapping("/create")
     @ResponseStatus(HttpStatus.CREATED)
-    Ride createRide(@Valid @RequestBody CreateRideRequest request) {
+    RideDto createRide(@Valid @RequestBody CreateRideRequest request) {
         User user = authService.getCurrentUser();
-        Ride ride = rideService.createRide(user, request);
-        Ride rideWithUser = rideService.populate(ride, false);
+
+        // ── Token-bucket rate limiting ────────────────────────────────────────
+        // Throws RateLimitException (→ HTTP 429) if the user's bucket is empty.
+        rateLimiter.consume(user.getId());
+
+        RideDto ride = rideService.createRide(user, request);
 
         // Best-effort: notify nearby captains; fall back to all online if geocoding fails.
-        try {
-            Location pickupCoordinates = mapService.getAddressCoordinate(request.getPickup());
-            captainLocationService.findCaptainsNear(pickupCoordinates, 2)
-                    .forEach(captain -> socketIoService.sendMessageToSocketId(
-                            captain.getSocketId(), "new-ride", rideWithUser));
-        } catch (Exception e) {
-            captainLocationService.findAllOnlineCaptains()
-                    .forEach(captain -> socketIoService.sendMessageToSocketId(
-                            captain.getSocketId(), "new-ride", rideWithUser));
+        if (ride.pickupLat() != null && ride.pickupLng() != null) {
+            Location pickupCoordinates = new Location(ride.pickupLat(), ride.pickupLng());
+            captainLocationService.findCaptainsNear(pickupCoordinates, 2).forEach(captain ->
+                    socketIoService.sendMessageToSocketId(captain.getSocketId(), "new-ride", ride));
+        } else {
+            captainLocationService.findAllOnlineCaptains().forEach(captain ->
+                    socketIoService.sendMessageToSocketId(captain.getSocketId(), "new-ride", ride));
         }
-
         return ride;
     }
 
@@ -84,50 +84,50 @@ public class RideController {
     }
 
     @PostMapping("/confirm")
-    Ride confirmRide(@Valid @RequestBody RideIdRequest request) {
+    RideDto confirmRide(@Valid @RequestBody RideIdRequest request) {
         Captain captain = authService.getCurrentCaptain();
-        Ride ride = rideService.confirmRide(request.getRideId(), captain);
-        if (ride.getUser() != null) {
-            socketIoService.sendMessageToSocketId(ride.getUser().getSocketId(), "ride-confirmed", ride);
+        RideDto ride = rideService.confirmRide(request.getRideId(), captain);
+        if (ride.user() != null) {
+            socketIoService.sendMessageToSocketId(ride.user().socketId(), "ride-confirmed", ride);
         }
         return ride;
     }
 
     @GetMapping("/start-ride")
-    Ride startRide(@RequestParam String rideId,
-                   @RequestParam @Size(min = 6, max = 6, message = "Invalid OTP") String otp) {
+    RideDto startRide(@RequestParam String rideId,
+                      @RequestParam @Size(min = 6, max = 6, message = "Invalid OTP") String otp) {
         Captain captain = authService.getCurrentCaptain();
-        Ride ride = rideService.startRide(rideId, otp, captain);
-        if (ride.getUser() != null) {
-            socketIoService.sendMessageToSocketId(ride.getUser().getSocketId(), "ride-started", ride);
+        RideDto ride = rideService.startRide(rideId, otp);
+        if (ride.user() != null) {
+            socketIoService.sendMessageToSocketId(ride.user().socketId(), "ride-started", ride);
         }
         return ride;
     }
 
     @PostMapping("/end-ride")
-    Ride endRide(@Valid @RequestBody RideIdRequest request) {
+    RideDto endRide(@Valid @RequestBody RideIdRequest request) {
         Captain captain = authService.getCurrentCaptain();
-        Ride ride = rideService.endRide(request.getRideId(), captain);
-        if (ride.getUser() != null) {
-            socketIoService.sendMessageToSocketId(ride.getUser().getSocketId(), "ride-ended", ride);
+        RideDto ride = rideService.endRide(request.getRideId(), captain);
+        if (ride.user() != null) {
+            socketIoService.sendMessageToSocketId(ride.user().socketId(), "ride-ended", ride);
         }
         return ride;
     }
 
     @PostMapping("/rate")
-    Ride rateRide(@Valid @RequestBody com.uberclone.backend.dto.RateRequest request) {
+    RideDto rateRide(@Valid @RequestBody RateRequest request) {
         User user = authService.getCurrentUser();
         return rideService.rateRide(request.getRideId(), request.getRating(), user);
     }
 
     @GetMapping("/user-history")
-    List<Ride> getUserHistory() {
+    List<RideDto> getUserHistory() {
         User user = authService.getCurrentUser();
         return rideService.getUserRides(user);
     }
 
     @GetMapping("/captain-history")
-    List<Ride> getCaptainHistory() {
+    List<RideDto> getCaptainHistory() {
         Captain captain = authService.getCurrentCaptain();
         return rideService.getCaptainRides(captain);
     }

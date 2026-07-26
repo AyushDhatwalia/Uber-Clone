@@ -5,7 +5,11 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
+import lombok.Getter;
+import lombok.Setter;
 
+@Getter
+@Setter
 public class UserRegisterRequest {
     @Valid
     private FullName fullname;
@@ -16,28 +20,4 @@ public class UserRegisterRequest {
 
     @Size(min = 6, message = "Password must be at least 6 characters long")
     private String password;
-
-    public FullName getFullname() {
-        return fullname;
-    }
-
-    public void setFullname(FullName fullname) {
-        this.fullname = fullname;
-    }
-
-    public String getEmail() {
-        return email;
-    }
-
-    public void setEmail(String email) {
-        this.email = email;
-    }
-
-    public String getPassword() {
-        return password;
-    }
-
-    public void setPassword(String password) {
-        this.password = password;
-    }
 }

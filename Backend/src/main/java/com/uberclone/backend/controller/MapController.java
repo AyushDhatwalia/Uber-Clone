@@ -12,11 +12,6 @@ import org.springframework.web.bind.annotation.RestController;
 import java.util.List;
 import java.util.Map;
 
-/**
- * Map endpoints — all require ROLE_USER, enforced globally by
- * {@link com.uberclone.backend.config.SecurityConfig}. No per-method auth
- * check needed; AuthService injection has been removed.
- */
 @Validated
 @RestController
 @RequestMapping("/maps")
